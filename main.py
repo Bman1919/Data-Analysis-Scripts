@@ -38,6 +38,7 @@ parser.add_argument('--verbose', action='store_true', help='Enable verbose outpu
 parser.add_argument('--outside_comparison', action='store_true', help='Subtracts outside probe from plots') # Assumes probe labelled AO is the outside probe
 parser.add_argument('--plot_full', action='store_true', help='Plot the full data')
 parser.add_argument('--newton_cooling_fit', action='store_true', help='Fit the Newton cooling model to the data') # TODO: NOT YET IMPLEMENTED
+parser.add_argument('--plot_by_arm', action='store_true', help='Plot the data by arm')
 args = parser.parse_args()
 
 # Validate arguments
@@ -83,3 +84,16 @@ if args.outside_comparison:
         fig2.savefig(f"./plots/outside_comparison_histogram_{safe_filename}.png", dpi=500)
         if args.verbose:
             print(f"Saved outside comparison histogram as 'outside_comparison_histogram_{safe_filename}.png'")
+
+if args.plot_by_arm:
+    for arm_code in probes_df['arm_code'].unique():
+        channel_names = [f"(NR-{row.nr_num})TH-CH0{row.ch_num}" for row in probes_df[probes_df['arm_code'] == arm_code].itertuples()]
+        fig, fig2 = plot_full(args, data=data, column_names=channel_names, dates_x=dates_x, title=f"Temperature Data for Arm {arm_code}")
+        if fig is not None:
+            fig.savefig(f"./plots/temperature_figure_arm_{arm_code}_{safe_filename}.png", dpi=500)
+            if args.verbose:
+                print(f"Saved arm {arm_code} data plot as 'temperature_figure_arm_{arm_code}_{safe_filename}.png'")
+        if fig2 is not None:
+            fig2.savefig(f"./plots/temperature_histogram_arm_{arm_code}_{safe_filename}.png", dpi=500)
+            if args.verbose:
+                print(f"Saved arm {arm_code} data histogram as 'temperature_histogram_arm_{arm_code}_{safe_filename}.png'")
