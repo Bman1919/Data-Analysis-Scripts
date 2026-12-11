@@ -1,36 +1,39 @@
 
 from scipy.optimize import curve_fit
+from tqdm import tqdm
 from analysis_helpers import *
 
-def fit_newton_cooling(time_array,raw_temperature_array):
+def fit_newton_cooling(raw_temperature_array,temp_lower_bound=-10,temp_upper_bound=20):
     temperature_values = raw_temperature_array.astype(float)
 
     mean_window = 10
 
-    temperature = rolling_mean(temperature_values, mean_window)
+    rolling_temp = rolling_mean(temperature_values, mean_window)
 
-    mean_w = 10
+    window_fit = 10
 
-    average_temp = rolling_mean(temperature, mean_w)
+    T_env = np.zeros(len(rolling_temp))
+    for i in tqdm(range(len(rolling_temp))):
+        if i < window_fit:
+            T_env[i] = np.mean(rolling_temp[:i+1])
+        elif i >= len(rolling_temp) - window_fit:
+            T_env[i] = np.mean(rolling_temp[i:])
+        else:
+            Delta_T = temperature_values[i+window_fit] - temperature_values[i-window_fit]
+            Delta_Tw = rolling_temp[i+window_fit] - rolling_temp[i-window_fit]
+            T = np.mean(temperature_values[i-window_fit:i+window_fit])
+            T_w = np.mean(rolling_temp[i-window_fit:i+window_fit])
 
-    return temperature, average_temp
+            if Delta_T - Delta_Tw == 0:
+                T_env[i] = T_w
+            else:
+                T_env[i] = (T_w * Delta_T - T * Delta_Tw) / (Delta_T - Delta_Tw)
+                if T_env[i] < temp_lower_bound or T_env[i] > temp_upper_bound:
+                    T_env[i] = np.mean(temperature_values[i-window_fit:i+window_fit])
 
-    # temperature_environment = np.zeros(len(temperature_values))
-    # env_time = np.zeros(len(temperature_values))
 
-    # fit_window = 100
+    return T_env
 
-    # for start in range(0, len(temperature_values) - fit_window + 1, fit_window):
-    #     end = start + fit_window
-    #     x = temperature[start:end]
-    #     y = average_temp[start:end]
-
-    #     alpha2, alpha1 = np.polyfit(x, y, 1) # Fit a linear model to the data, coefficients alpha and beta are the slope and intercept of the line, respectively
-
-    #     temperature_environment[start] = alpha1 / (1 - alpha2) # Calculate the environmental temperature using the fitted linear model
-    #     env_time[start] = time_array[start + fit_window // 2] # Store the corresponding time value for the environmental temperature
-    
-    # return env_time, temperature_environment
 
 def numeric_columns(data_frame, column_names=None):
     if column_names is None:

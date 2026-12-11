@@ -9,15 +9,17 @@ from pathlib import Path
 
 from analysis_helpers import get_probe_fullname_by_index, get_probe_index_by_name, get_probe_name_by_index
 from analysis import compute_channel_mean_differences, histogram_layout, numeric_columns, fit_newton_cooling
+from scipy.interpolate import interp1d
 
 def plot_outside_comparison(data_frame, probes_df, dates_x, channel_names, outside_probe_name="AO", outside_probe_loc="1", title="Temperature Difference from Outside Probe"):
     outside_probe_index = get_probe_index_by_name(outside_probe_name, outside_probe_loc, probes_df)
     if outside_probe_index is None:
         print(f"Warning: Outside probe '{outside_probe_name}{outside_probe_loc}' not found in the data. Skipping outside comparison plot.")
         return None, None
+    data = data_frame.copy()
     column_names = [name for name in channel_names if name != get_probe_fullname_by_index(outside_probe_index, probes_df)]
-    outside_probe_column = data_frame.columns[outside_probe_index]
-    diff_frame = data_frame[column_names].sub(data_frame[outside_probe_column], axis=0)
+    outside_probe_column = data.columns[outside_probe_index]
+    diff_frame = data[column_names].sub(data[outside_probe_column], axis=0)
     return plot_full({}, dates_x, data=diff_frame, column_names=column_names, no_hist=True, title=title)
 
 def plot_full(args, dates_x, data=None, dataMatrix=None, column_names=None, no_hist=True, title="Temperature Measurement"):
@@ -28,76 +30,15 @@ def plot_full(args, dates_x, data=None, dataMatrix=None, column_names=None, no_h
         return std_plot_full(args, dates_x, column_names, data, no_hist=no_hist, title=title)
     return None, None
 
-def plotting_newton_cooling_fit(args, dates_x, data=None, dataMatrix=None, column_names=None, no_hist=False, title="Temperature Measurement"):
-    if data is None:
-        if dataMatrix is None:
-            return None, None
-        data = pd.DataFrame(data=dataMatrix, columns=column_names)
-    result_columns = [f"Env Temp Fit ({column_name})" for column_name in column_names] + [f"Temperature Conducitivity ({column_name})" for column_name in column_names]
-    resultant_data = pd.DataFrame(data=np.zeros((len(data), len(result_columns))), columns=result_columns)
-    rolling_window = getattr(args, "rolling_window", 3000)
-    sigma_multiplier = getattr(args, "sigma_multiplier", 3.0)
-    verbose = getattr(args, "verbose", False)
+def plotting_newton_cooling_fit(args, dates_x, data=None, column_names=None, no_hist=False, title="Temperature Measurement"):
+    # Dereferencing data and creating a new DataFrame
+    
+    data = data.copy()
+    for column_name in tqdm(column_names, desc="Fitting Newton cooling model"):
+        T_env_fit = fit_newton_cooling(data[column_name].to_numpy(), temp_lower_bound=args.lower_temp_bound, temp_upper_bound=args.upper_temp_bound)
+        data[column_name] = T_env_fit
 
-    signal_columns = numeric_columns(data, column_names)
-
-    new_columns = []
-
-    date_values = np.asarray(dates_x)
-    if len(date_values) > 1 and np.issubdtype(date_values.dtype, np.datetime64):
-        sample_interval = float(
-            np.median(np.diff(date_values) / np.timedelta64(1, "s"))
-        )
-    else:
-        sample_interval = 1.0
-
-    for column_name in signal_columns:
-        newton_rolling_window = min(10, len(data))
-        local_time = np.arange(newton_rolling_window, dtype=float) * sample_interval
-        environment_values = np.full(len(data), np.nan)
-        conductivity_values = np.full(len(data), np.nan)
-        values = data[column_name].to_numpy(dtype=float)
-
-        if newton_rolling_window >= 4:
-            half_window = newton_rolling_window // 2
-            for center in tqdm(range(half_window, len(values) - half_window), desc=f"Fitting Newton cooling model for {column_name}"):
-                start = center - half_window
-                stop = start + newton_rolling_window
-                window = values[start:stop]
-                valid = np.isfinite(window)
-                if valid.sum() < 4:
-                    continue
-                try:
-                    parameters, _ = fit_newton_cooling(
-                        local_time[valid], window[valid]
-                    )
-                except (RuntimeError, ValueError, IndexError, FloatingPointError):
-                    continue
-                environment_values[center] = parameters[0]
-                conductivity_values[center] = parameters[1]
-                # if center % 10000 == 0 and verbose:
-                #     print(f"Processed {center} of {len(values)} data points for {column_name}")
-
-        environment_name = f"Env Temp Fit ({column_name})"
-        conductivity_name = f"Temperature Conducitivity ({column_name})"
-        resultant_data[environment_name] = environment_values
-        resultant_data[conductivity_name] = conductivity_values
-        new_columns.append(environment_name)
-        new_columns.append(conductivity_name)
-
-        valid_environment = environment_values[np.isfinite(environment_values)]
-        if valid_environment.size:
-            print(
-                f"Fitted Newton cooling model for {column_name}: "
-                f"T_env={np.mean(valid_environment):.2f}"
-            )
-        else:
-            print(f"Warning: Could not fit Newton cooling model for {column_name}")
-
-    return plot_full(
-        args, dates_x, data=resultant_data, column_names=new_columns,
-        no_hist=no_hist, title=title
-    )
+    return std_plot_full(args, dates_x, column_names, data, no_hist=no_hist, title=title)
 
 def std_plot_full(args, dates_x, column_names, data, no_hist=False, title="Temperature Measurement"):
     # signal_columns = numeric_columns(data, column_names)
@@ -109,24 +50,26 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, title="Tempe
     # print(f"{len(signal_columns)} numeric columns found for plotting: {', '.join(signal_columns)}")
     signal_columns = column_names
 
-    working_data = data.copy()
+    working_data = data
     rolling_window = getattr(args, "rolling_window", 3000)
     sigma_multiplier = getattr(args, "sigma_multiplier", 3.0)
     newton_cooling_fit = getattr(args, "newton_cooling_fit", False)
     verbose = getattr(args, "verbose", False)
 
-    min_plotted = -10
-    max_plotted = 20
+    min_plotted = getattr(args, "lower_temp_bound", -10)
+    max_plotted = getattr(args, "upper_temp_bound", 20)
 
     if 1 or not args.no_mean:
         for column_name in tqdm(signal_columns,desc=f"Rolling calculations"):
-            working_data[f"Rolling Mean ({column_name})"] = working_data[column_name].rolling(
-                window=rolling_window, center=True, min_periods=1
-            ).mean()
-            ch_residual = working_data[column_name] - working_data[f"Rolling Mean ({column_name})"]
-            working_data[f"Rolling STD ({column_name})"] = ch_residual.rolling(
-                window=rolling_window, center=True, min_periods=1
-            ).std()
+            if f"Rolling Mean ({column_name})" not in working_data.columns:
+                working_data[f"Rolling Mean ({column_name})"] = working_data[column_name].rolling(
+                    window=rolling_window, center=True, min_periods=1
+                ).mean()
+            if f"Rolling STD ({column_name})" not in working_data.columns:
+                ch_residual = working_data[column_name] - working_data[f"Rolling Mean ({column_name})"]
+                working_data[f"Rolling STD ({column_name})"] = ch_residual.rolling(
+                    window=rolling_window, center=True, min_periods=1
+                ).std()
             min_plotted = min(min_plotted, working_data[f"Rolling Mean ({column_name})"].min())
             max_plotted = max(max_plotted, working_data[f"Rolling Mean ({column_name})"].max())
 
@@ -145,18 +88,10 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, title="Tempe
     ax.set_xlabel("Time")
     ax.grid(True)
     ax.set_ylabel("Temperature (°C)")
-    ax.set_ylim(max(-10, min_plotted), min(20, max_plotted))
+    ax.set_ylim(max(getattr(args, "lower_temp_bound", -10), min_plotted), min(getattr(args, "upper_temp_bound", 20), max_plotted))
 
     for column_name in tqdm(signal_columns, desc="Plotting temperature data"):
-        if newton_cooling_fit and f"Env Temp Fit ({column_name})" in working_data.columns:
-            ax.plot(
-                dates_x,
-                working_data[f"Env Temp Fit ({column_name})"],
-                color='orange',
-                linewidth=1.0,
-                label=f"Env Temp Fit ({column_name})",
-            )
-        elif 1 or not args.no_mean:
+        if 1 or not args.no_mean:
             rolling_mean = working_data[f"Rolling Mean ({column_name})"]
             rolling_std = working_data[f"Rolling STD ({column_name})"]
             lower_bound = rolling_mean - sigma_multiplier * rolling_std
@@ -186,8 +121,8 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, title="Tempe
         all_values = working_data[signal_columns].to_numpy().ravel()
         valid_values = all_values[np.isfinite(all_values)]
         if valid_values.size:
-            min_value = float(valid_values.min())
-            max_value = float(valid_values.max())
+            min_value = max(-10.0, float(valid_values.min()))
+            max_value = min(20.0, float(valid_values.max()))
             bin_step = 0.1
             bins = np.arange(
                 np.floor(min_value / bin_step) * bin_step,
@@ -213,6 +148,65 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, title="Tempe
 
     return fig, fig2
 
+def plot_by_height(args, dates_x, data=None, column_names=None, probes_df=None, title="Temperature Measurement by Height"):
+    if data is None or column_names is None or probes_df is None:
+        print("Error: Missing required data for plotting by height.")
+        return None
+    
+    if data.empty or dates_x is None or len(dates_x) == 0:
+        if args.verbose:
+            print("No data available for plotting by height.")
+        return None
+
+    probe_channels = probes_df.copy()
+    probe_channels["channel"] = [
+        f"(NR-{nr_num})TH-CH0{ch_num}"
+        for nr_num, ch_num in zip(probe_channels["nr_num"], probe_channels["ch_num"])
+    ]
+    available_channels = set(column_names) & set(data.columns)
+    probe_channels["Z"] = pd.to_numeric(probe_channels["Z"], errors="coerce")
+    probe_channels = probe_channels[
+        probe_channels["channel"].isin(available_channels)
+        & np.isfinite(probe_channels["Z"])
+    ]
+
+    if probe_channels.empty:
+        if args.verbose:
+            print("No valid probe channels with height information found for plotting by height.")
+        return None
+
+    values_by_probe = data.loc[:, probe_channels["channel"].tolist()].T
+    values_by_probe.index = probe_channels["Z"].to_numpy(dtype=float)
+    values_by_height = values_by_probe.groupby(level=0, sort=True).mean().T
+    height_values = values_by_height.columns.to_numpy(dtype=float)
+    if height_values.size < 2:
+        if args.verbose:
+            print("At least two distinct probe heights are required for interpolation.")
+        return None
+
+    max_time_points = 5000
+    if len(values_by_height) > max_time_points:
+        samples_per_bin = int(np.ceil(len(values_by_height) / max_time_points))
+        time_bin_ids = np.arange(len(values_by_height)) // samples_per_bin
+        values_by_height = values_by_height.groupby(time_bin_ids, sort=True).mean()
+
+    y_uniform = np.linspace(height_values.min(), height_values.max(), num=1000)
+    data_uniform = interp1d(
+        height_values,
+        values_by_height.to_numpy(),
+        kind="linear",
+        axis=1,
+    )(y_uniform)
+
+    fig, ax = plt.subplots(figsize=(11, 8.5))
+
+    image = ax.imshow(data_uniform.T, aspect='auto', extent=[dates_x[0], dates_x[-1], y_uniform.min(), y_uniform.max()], origin='lower', cmap='viridis')
+    ax.set_title(title)
+    ax.set_xlabel("Time")
+    ax.set_ylabel("Height (Z)")
+    fig.colorbar(image, label='Temperature (°C)', ax=ax)
+
+    return fig
 
 def plot_channel_mean_differences(data_frame, dates_x, channel_names, title="Temperature Difference from Mean"):
     diff_frame, _ = compute_channel_mean_differences(data_frame, channel_names)
