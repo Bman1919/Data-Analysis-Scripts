@@ -11,11 +11,14 @@ from tqdm import tqdm
 
 # From Local Files
 from analysis import compute_channel_mean_differences
+from analysis_helpers import get_channel_names_by_arm_code
 from data_io import read_keyence, read_probes_csv
 from plotting import plot_by_height, plot_channel_mean_differences, plot_full, plotting_newton_cooling_fit, plot_outside_comparison
+import open_meteo as om
 
 # Global plot settings
 plt.rcParams["timezone"] = 'America/New_York'
+om.setup()  # Setup Open-Meteo API client
 
 # Setup parser
 parser = argparse.ArgumentParser(
@@ -46,6 +49,11 @@ parser.add_argument('--plot_full', action='store_true', help='Plot the full data
 parser.add_argument('--newton_cooling_fit', action='store_true', help='Fit the Newton cooling model to the data') # TODO: NOT YET IMPLEMENTED
 parser.add_argument('--plot_by_arm', action='store_true', help='Plot the data by arm')
 parser.add_argument('--plot_by_height_by_arm', action='store_true', help='Plot the data by height and arm (makes a heatmap plot with the x-axis as time and the y-axis as height)')
+parser.add_argument('--three_by_two', action='store_true', help='Plot the data in a 3x2 grid of subplots')
+
+parser.add_argument('--lat', type=float, default=46.643960446689576, help='Latitude for Open-Meteo API requests')
+parser.add_argument('--lon', type=float, default=-88.48359437987996, help='Longitude for Open-Meteo API requests')
+
 args = parser.parse_args()
 
 # Validate arguments
@@ -58,6 +66,7 @@ if args.verbose and args.sigma_multiplier: print(f"Sigma multiplier: {args.sigma
 if args.verbose and args.title: print(f"Plot title: {args.title}")
 if args.verbose and args.lower_temp_bound: print(f"Lower temperature bound: {args.lower_temp_bound}")
 if args.verbose and args.upper_temp_bound: print(f"Upper temperature bound: {args.upper_temp_bound}")
+if args.verbose: print(f"Coordinates for Analysis: {args.lat}, {args.lon}")
 
 # Interpret arguments
 if args.dates:
@@ -97,7 +106,7 @@ if args.verbose:
 
 # Plotting the data for plot_full if requested
 if(args.plot_full):
-    fig, fig2 = plot_full(args, data=data, column_names=column_names, dates_x=dates_x, title=args.title)
+    fig, fig2 = plot_full(args, data=data, column_names=column_names, probes_df=probes_df, dates_x=dates_x, title=args.title)
     if fig is not None:
         fig.savefig(f"./plots/temperature_figure_{safe_filename}.png", dpi=500)
         # Succesfully saved fig1 at f"temperature_figure_{safe_filename}.png"
@@ -141,7 +150,7 @@ if args.plot_by_height:
 if args.plot_by_arm:
     for arm_code in probes_df['arm_code'].unique():
         channel_names = [f"(NR-{row.nr_num})TH-CH0{row.ch_num}" for row in probes_df[probes_df['arm_code'] == arm_code].itertuples()]
-        fig, fig2 = plot_full(args, data=data, column_names=channel_names, dates_x=dates_x, title=f"Temperature Data for Arm {arm_code}")
+        fig, fig2 = plot_full(args, data=data, column_names=channel_names, probes_df=probes_df, dates_x=dates_x, title=f"Temperature Data for Arm {arm_code}")
         if fig is not None:
             fig.savefig(f"./plots/temperature_figure_arm_{arm_code}_{safe_filename}.png", dpi=500)
             if args.verbose:
@@ -152,10 +161,33 @@ if args.plot_by_arm:
                 print(f"Saved arm {arm_code} data histogram as 'temperature_histogram_arm_{arm_code}_{safe_filename}.png'")
 
 if args.plot_by_height_by_arm:
-    for arm_code in probes_df['arm_code'].unique():
-        channel_names = [f"(NR-{row.nr_num})TH-CH0{row.ch_num}" for row in probes_df[probes_df['arm_code'] == arm_code].itertuples()]
-        fig = plot_by_height(args, data=data, dates_x=dates_x, column_names=channel_names, probes_df=probes_df[probes_df['arm_code'] == arm_code], title=f"Temperature Data by Height for Arm {arm_code}")
-        if fig is not None:
-            fig.savefig(f"./plots/temperature_by_height_arm_{arm_code}_{safe_filename}.png", dpi=500)
-            if args.verbose:
-                print(f"Saved temperature by height for arm {arm_code} plot as 'temperature_by_height_arm_{arm_code}_{safe_filename}.png'")
+    if args.three_by_two:
+
+        fig, axes = plt.subplots(3, 2, figsize=(15, 10), constrained_layout=True)
+        _, im = plot_by_height(args, ax=axes[2, 1], vmin=args.lower_temp_bound, vmax=args.upper_temp_bound, fig=fig, data=data, dates_x=dates_x, column_names=column_names, probes_df=probes_df, title=f"Combined Plot", return_image=True)
+
+        def arm_code_plot(arm_code, ax):
+            return plot_by_height(args, ax=ax, fig=fig, data=data, vmin=args.lower_temp_bound, vmax=args.upper_temp_bound, dates_x=dates_x, column_names=get_channel_names_by_arm_code(arm_code, probes_df), probes_df=probes_df[probes_df['arm_code'] == arm_code], title=f"Arm {arm_code}")
+
+        arm_code_plot('EO', axes[0, 0])
+        arm_code_plot('EM', axes[0, 1])
+        arm_code_plot('C', axes[1, 0])
+        arm_code_plot('NO', axes[1, 1])
+        arm_code_plot('NM', axes[2, 0])
+
+        fig.colorbar(im, ax=axes.ravel().tolist(), label='Temperature (°C)')
+
+        fig.savefig(f"./plots/temperature_by_height_3x2_{safe_filename}.png", dpi=500)
+        if args.verbose:
+            print(f"Saved combined temperature by height 3x2 grid plot as 'temperature_by_height_3x2_{safe_filename}.png'")
+    else:
+        for arm_code in probes_df['arm_code'].unique():
+            channel_names = get_channel_names_by_arm_code(arm_code, probes_df)
+            fig = plot_by_height(args, data=data, dates_x=dates_x, column_names=channel_names, probes_df=probes_df[probes_df['arm_code'] == arm_code], title=f"Temperature Data by Height for Arm {arm_code}")
+            if fig is None:
+                if args.verbose:
+                    print(f"Failed to create temperature by height plot for arm {arm_code}")
+            else:
+                fig.savefig(f"./plots/temperature_by_height_arm_{arm_code}_{safe_filename}.png", dpi=500)
+                if args.verbose:
+                    print(f"Saved temperature by height for arm {arm_code} plot as 'temperature_by_height_arm_{arm_code}_{safe_filename}.png'")

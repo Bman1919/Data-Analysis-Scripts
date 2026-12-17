@@ -11,6 +11,17 @@ def histogram_layout(num_channels):
     n_rows = max(1, math.ceil(num_channels / n_cols))
     return n_rows, n_cols
 
+def get_probe_index_by_NR_CH(probe_nr, probe_ch, probes_df):
+    matching_probes = probes_df[(probes_df['nr_num'] == probe_nr) & (probes_df['ch_num'] == probe_ch)]
+    if not matching_probes.empty:
+        return matching_probes.index[0]
+    else:
+        return None
+
+def get_channel_names_by_arm_code(arm_code, probes_df):
+    matching_probes = probes_df[probes_df['arm_code'] == arm_code]
+    return [f"(NR-{row.nr_num})TH-CH0{row.ch_num}" for row in matching_probes.itertuples()]
+
 def get_probe_index_by_fullname(probe_name, probes_df):
     matching_probes = probes_df[probes_df['arm_code'] + probes_df['loc_code'].astype(str) == probe_name]
     if not matching_probes.empty:
