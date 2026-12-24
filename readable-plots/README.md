@@ -6,7 +6,7 @@ What changed
 
 * Legends show each probe’s arm and height, for example, “East Outer, 80 in”. Titles and axis labels are written in plain language.
 * Probe names and heights are read from probes.csv, so there’s no need to enter those setup details in the code.
-* The new --bumps option creates a 24-hour close-up for each rise in outside air temperature. It also plots how much each probe responds and how long the response takes, grouped by height and distance from the center. The results are collected in one table, bumps_<dates>.csv.
+* The new --bumps option creates a 24-hour close-up for each rise in outside air temperature. It also plots how much each probe responds and how long the response takes, grouped by height and distance from the center. The results are collected in one table, `bumps_<dates>.csv`.
 * The height maps use colors based only on readings from the tank probes, which makes the warm and cold layers easier to see.
 
 Files changed: main.py, plotting.py, analysis.py, and analysis_helpers.py. All other files remain the same as in the main folder.
