@@ -212,7 +212,7 @@ if args.bumps:
     else:
         outside = probes_df.loc[outside_index]
         outside_channel = f"(NR-{outside['nr_num']})TH-CH0{outside['ch_num']}"
-        probe_channels = [name for name in column_names if name != outside_channel and get_probe_by_channel(name, probes_df) is not None]
+        probe_channels = [name for name in arm_channels if name != outside_channel]  # the tank probes: arms with at least two probes
         peaks = find_bumps(data[outside_channel].to_numpy(), dates_x, min_rise=args.bump_min)
         print(f"Found {len(peaks)} bumps of the outside temperature (at least {args.bump_min:g} °C)")
         tables = []

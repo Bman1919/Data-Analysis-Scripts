@@ -66,10 +66,13 @@ def get_arm_name(arm_code, probes_df):
     return arm_code
 
 def get_probe_label(channel_name, probes_df, height_unit="in"):
-    """Legend text for a channel: arm and height, e.g. 'EO, 80 in'. A channel missing from probes.csv keeps its logger name."""
+    """Legend text for a channel: arm and height, e.g. 'EO, 80 in'. A channel missing from probes.csv keeps its logger name;
+    a probe with no height in probes.csv (such as the outside air) shows only its arm name."""
     probe = get_probe_by_channel(channel_name, probes_df)
     if probe is None:
         return channel_name
+    if pd.isna(probe['Z']):
+        return get_arm_name(probe['arm_code'], probes_df)
     return f"{get_arm_name(probe['arm_code'], probes_df)}, {probe['Z']:g} {height_unit}"
 
 def sort_by_height(channel_names, probes_df):
