@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 from tqdm import tqdm
+import asyncio
+from desktop_notifier import DesktopNotifier
 
 # From Local Files
 from analysis import compute_channel_mean_differences
@@ -15,6 +17,9 @@ from analysis_helpers import get_channel_names_by_arm_code
 from data_io import read_keyence, read_probes_csv
 from plotting import plot_by_height, plot_channel_mean_differences, plot_full, plotting_newton_cooling_fit, plot_outside_comparison
 import open_meteo as om
+
+# Notifcation Setup
+notifier = DesktopNotifier()
 
 # Global plot settings
 plt.rcParams["timezone"] = 'America/New_York'
@@ -37,7 +42,9 @@ parser.add_argument('--last_day', action='store_true', help='Analyze data from t
 parser.add_argument('--reference_probe', type=int, default=32, help='Reference probe number for temperature analysis')
 parser.add_argument('--sigma-multiplier', type=float, default=3.0, help='Multiplier for standard deviation thresholding')
 parser.add_argument('--title', type=str, default='Temperature Measurement', help='Title used for the full-data plot')
+
 parser.add_argument('--verbose', action='store_true', help='Enable verbose output for debugging and information purposes')
+parser.add_argument('--notifications',action='store_true', help='Enable desktop notifications for analysis progress and completion')
 
 parser.add_argument('--lower_temp_bound', type=float, default=-10)
 parser.add_argument('--upper_temp_bound', type=float, default=20)
@@ -59,6 +66,7 @@ args = parser.parse_args()
 # Validate arguments
 if args.sigma_multiplier <= 0: parser.error('--sigma-multiplier must be greater than zero')
 if args.verbose: print("Verbose output enabled")
+if args.notifications: print("Desktop notifications enabled")
 if args.verbose and args.database: print(f"Database path: {args.database}")
 if args.verbose and args.probes: print(f"Probes CSV path: {args.probes}")
 if args.verbose and args.reference_probe: print(f"Reference probe number: {args.reference_probe}")
@@ -191,3 +199,11 @@ if args.plot_by_height_by_arm:
                 fig.savefig(f"./plots/temperature_by_height_arm_{arm_code}_{safe_filename}.png", dpi=500)
                 if args.verbose:
                     print(f"Saved temperature by height for arm {arm_code} plot as 'temperature_by_height_arm_{arm_code}_{safe_filename}.png'")
+
+if args.notifications:
+    async def send_completion_notification():
+        await notifier.send(
+            title="Data Analysis Complete",
+            message=f"Analysis for {safe_filename} has completed successfully."
+        )
+    asyncio.run(send_completion_notification())
