@@ -118,8 +118,10 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=No
         print(f"Calculated rolling means and standard deviations for {title}")
 
     # Length of the running mean in time, for the second title line
-    window_minutes = rolling_window * np.median(np.diff(dates_x)) / np.timedelta64(1, "m")
-    window_text = f"{window_minutes / 60:.1f} hours" if window_minutes >= 120 else f"{window_minutes:.0f} minutes"
+    us_to_min = np.timedelta64(1, "m") / np.timedelta64(1, "us")
+    window_minutes = rolling_window * np.median(np.nonzero(np.diff(dates_x))) / us_to_min
+    window_text = f"{window_minutes / 60:.1f} hours" if window_minutes >= 120 else f"{window_minutes:.1f} minutes"
+
 
     fig, ax = plt.subplots(figsize=(11, 8.5), constrained_layout=True)
     ax.set_title(f"{title}\nLines: running mean over {window_text}. Bands: ±{sigma_multiplier:g} standard deviations.")

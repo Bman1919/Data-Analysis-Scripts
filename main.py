@@ -9,8 +9,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 from tqdm import tqdm
-import asyncio
-from desktop_notifier import DesktopNotifier
+from desktop_notifier import DesktopNotifierSync
 
 # From Local Files
 from analysis import compute_channel_mean_differences, find_bumps, measure_bump
@@ -20,7 +19,7 @@ from plotting import plot_by_height, plot_channel_mean_differences, plot_full, p
 import open_meteo as om
 
 # Notification Setup
-notifier = DesktopNotifier()
+notifier = DesktopNotifierSync()
 
 # Global plot settings
 plt.rcParams["timezone"] = 'America/New_York'
@@ -46,7 +45,7 @@ parser.add_argument('--title', type=str, default='Temperature of every probe', h
 parser.add_argument('--height_unit', type=str, default='in', help='Unit of the heights (Z column) in probes.csv, shown in legends and axes')
 parser.add_argument('--outside_probe', type=str, default='AO1', help='Outside (ambient) probe for --outside_comparison: arm_code + loc_code from probes.csv')
 parser.add_argument('--verbose', action='store_true', help='Enable verbose output for debugging and information purposes')
-parser.add_argument('--notifications',action='store_true', help='Enable desktop notifications for analysis progress and completion')
+parser.add_argument('--notifyme',action='store_true', help='Enable desktop notifications for analysis progress and completion')
 
 parser.add_argument('--lower_temp_bound', type=float, default=-10)
 parser.add_argument('--upper_temp_bound', type=float, default=20)
@@ -71,7 +70,7 @@ Path("./plots").mkdir(exist_ok=True)  # folder for the figures
 # Validate arguments
 if args.sigma_multiplier <= 0: parser.error('--sigma-multiplier must be greater than zero')
 if args.verbose: print("Verbose output enabled")
-if args.notifications: print("Desktop notifications enabled")
+if args.notifyme: print("Desktop notifications enabled")
 if args.verbose and args.database: print(f"Database path: {args.database}")
 if args.verbose and args.probes: print(f"Probes CSV path: {args.probes}")
 if args.verbose and args.reference_probe: print(f"Reference probe number: {args.reference_probe}")
@@ -238,10 +237,8 @@ if args.bumps:
             pd.concat(tables).to_csv(f"./plots/bumps_{safe_filename}.csv", index=False)
             print(f"Saved the size and delay of every probe for every bump in 'bumps_{safe_filename}.csv'")
 
-if args.notifications:
-    async def send_completion_notification():
-        await notifier.send(
-            title="Data Analysis Complete",
-            message=f"Analysis for {safe_filename} has completed successfully."
-        )
-    asyncio.run(send_completion_notification)
+if args.notifyme:
+    notifier.send(
+        title="Data Analysis Complete",
+        message=f"Analysis for {safe_filename} has completed successfully."
+    )
