@@ -45,3 +45,39 @@ def get_probe_fullname_by_index(probe_index, probes_df):
         return f"{probe['arm_code']}{probe['loc_code']}"
     else:
         return None
+
+# ---- Labels for plots. Everything comes from probes.csv, so nothing about the setup is written in the code ----
+
+def get_probe_by_channel(channel_name, probes_df):
+    """The row of probes.csv for a logger channel such as '(NR-1)TH-CH01', or None if it is not listed."""
+    if probes_df is None:
+        return None
+    for _, probe in probes_df.iterrows():
+        if f"(NR-{probe['nr_num']})TH-CH0{probe['ch_num']}" == channel_name:
+            return probe
+    return None
+
+def get_arm_name(arm_code, probes_df):
+    """Readable arm name from the optional 'arm_name' column of probes.csv; without it, the code itself (e.g. 'EO')."""
+    if probes_df is not None and "arm_name" in probes_df.columns:
+        names = probes_df.loc[probes_df["arm_code"] == arm_code, "arm_name"].dropna()
+        if len(names) > 0:
+            return str(names.iloc[0])
+    return arm_code
+
+def get_probe_label(channel_name, probes_df, height_unit="in"):
+    """Legend text for a channel: arm and height, e.g. 'EO, 80 in'. A channel missing from probes.csv keeps its logger name;
+    a probe with no height in probes.csv (such as the outside air) shows only its arm name."""
+    probe = get_probe_by_channel(channel_name, probes_df)
+    if probe is None:
+        return channel_name
+    if pd.isna(probe['Z']):
+        return get_arm_name(probe['arm_code'], probes_df)
+    return f"{get_arm_name(probe['arm_code'], probes_df)}, {probe['Z']:g} {height_unit}"
+
+def sort_by_height(channel_names, probes_df):
+    """Channel names from the highest probe to the lowest; channels missing from probes.csv go last."""
+    def height(channel_name):
+        probe = get_probe_by_channel(channel_name, probes_df)
+        return -np.inf if probe is None or pd.isna(probe['Z']) else float(probe['Z'])
+    return sorted(channel_names, key=height, reverse=True)

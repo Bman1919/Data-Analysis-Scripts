@@ -8,11 +8,21 @@ import pandas as pd
 from tqdm import tqdm
 from pathlib import Path
 
-from analysis_helpers import get_probe_index_by_NR_CH, get_probe_index_by_name
+from analysis_helpers import get_probe_index_by_NR_CH, get_probe_index_by_name, get_probe_label, get_arm_name, sort_by_height
 from analysis import compute_channel_mean_differences, histogram_layout, numeric_columns, fit_newton_cooling
 from scipy.interpolate import interp1d
 
-def plot_outside_comparison(data_frame, probes_df, dates_x, channel_names, outside_probe_name="AO", outside_probe_loc="1", title="Temperature Difference from Outside Probe"):
+# Text sizes for every plot: change them here to make all text bigger or smaller
+plt.rcParams.update({"font.size": 14, "axes.titlesize": 14, "legend.fontsize": 12,
+                     "legend.title_fontsize": 12, "xtick.labelsize": 12, "ytick.labelsize": 12})
+
+def format_time_axis(ax):
+    """Readable dates on the time axis: 'Nov 28' with the hour under it."""
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %d\n%H:%M"))
+    # ax.set_xlabel(f"Date and time ({plt.rcParams['timezone']})")
+    ax.set_xlabel("Date and time")
+
+def plot_outside_comparison(data_frame, probes_df, dates_x, channel_names, outside_probe_name="AO", outside_probe_loc="1", title="Temperature Difference from Outside Probe", args=None):
     outside_probe_index = get_probe_index_by_name(outside_probe_name, outside_probe_loc, probes_df)
     if outside_probe_index is None:
         print(f"Warning: Outside probe '{outside_probe_name}{outside_probe_loc}' not found in the data. Skipping outside comparison plot.")
@@ -55,125 +65,85 @@ def plot_outside_comparison(data_frame, probes_df, dates_x, channel_names, outsi
     diff_frame = comparison_data[column_names].sub(
         comparison_data[outside_probe_column], axis=0
     )
-    plot_args = SimpleNamespace(rolling_window=max(1, math.ceil(3000 / samples_per_bin)))
-    return plot_full(plot_args, plot_dates, data=diff_frame, column_names=column_names, no_hist=True, title=title)
+    plot_args = SimpleNamespace(**vars(args)) if args is not None else SimpleNamespace()
+    plot_args.rolling_window = max(1, math.ceil(3000 / samples_per_bin))
+    outside_name = get_arm_name(outside_probe['arm_code'], probes_df)
+    fig, fig2 = plot_full(plot_args, plot_dates, data=diff_frame, column_names=column_names, probes_df=probes_df, no_hist=True,
+                          title=title, ylabel=f"Probe minus {outside_name} (°C)")
+    if fig is not None:
+        fig.axes[0].axhline(0, color="black", linewidth=1)  # 0 = same temperature as the outside probe
+    return fig, fig2
 
-def plot_full(args, dates_x, data=None, dataMatrix=None, column_names=None, no_hist=True, probes_df=None, title="Temperature Measurement"):
+def plot_full(args, dates_x, data=None, dataMatrix=None, column_names=None, no_hist=True, probes_df=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
     if data is not None:
-        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, no_hist=no_hist, title=title)
+        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, no_hist=no_hist, title=title, ylabel=ylabel)
     if dataMatrix is not None:
         data = pd.DataFrame(data=dataMatrix, columns=column_names)
-        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, no_hist=no_hist, title=title)
+        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, no_hist=no_hist, title=title, ylabel=ylabel)
     return None, None
 
-def plotting_newton_cooling_fit(args, dates_x, data=None, column_names=None, no_hist=False, title="Temperature Measurement"):
-    # Dereferencing data and creating a new DataFrame
-    
-    data = data.copy()
+def plotting_newton_cooling_fit(args, dates_x, data=None, column_names=None, no_hist=False, probes_df=None, title="Temperature Measurement"):
+    # Only the raw readings, so running means left by an earlier plot are not reused
+    data = data[list(column_names)].copy()
     for column_name in tqdm(column_names, desc="Fitting Newton cooling model"):
         T_env_fit = fit_newton_cooling(data[column_name].to_numpy(), temp_lower_bound=args.lower_temp_bound, temp_upper_bound=args.upper_temp_bound)
         data[column_name] = T_env_fit
 
-    return std_plot_full(args, dates_x, column_names, data, no_hist=no_hist, title=title)
+    return std_plot_full(args, dates_x, column_names, data, no_hist=no_hist, probes_df=probes_df, title=title,
+                         ylabel="Estimated surrounding temperature (°C)")
 
-def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=None, title="Temperature Measurement"):
-    # signal_columns = numeric_columns(data, column_names)
-    # if not signal_columns:
-    #     return None, None
-
-    # print(f"{len(column_names)} columns found for plotting: {', '.join(column_names)}")
-    # signal_columns = [name for name in column_names if name in data.columns and pd.api.types.is_numeric_dtype(data[name])]
-    # print(f"{len(signal_columns)} numeric columns found for plotting: {', '.join(signal_columns)}")
-    signal_columns = column_names
+def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
+    # Lines sorted from the highest probe to the lowest, named "arm, height" from probes.csv
+    signal_columns = sort_by_height(column_names, probes_df)
+    labels = [get_probe_label(name, probes_df, getattr(args, "height_unit", "in")) for name in signal_columns]
+    colors = plt.cm.plasma(np.linspace(0, 0.62, len(signal_columns)))  # dark = highest probe, orange = lowest
 
     working_data = data
     rolling_window = getattr(args, "rolling_window", 3000)
     sigma_multiplier = getattr(args, "sigma_multiplier", 3.0)
-    newton_cooling_fit = getattr(args, "newton_cooling_fit", False)
     verbose = getattr(args, "verbose", False)
 
-    min_plotted = getattr(args, "lower_temp_bound", -10)
-    max_plotted = getattr(args, "upper_temp_bound", 20)
-
-    legend_labels = {}
-    if probes_df is not None:
-        if len(signal_columns) <= 8:
-            for column_name in signal_columns:
-                # (NR-1)TH-CH01
-                nr_num = int(column_name.split(')TH-CH0')[0].split('(NR-')[-1])
-                ch_num = int(column_name.split('-CH0')[-1])
-                probe_index = get_probe_index_by_NR_CH(nr_num, ch_num, probes_df)
-                if probe_index is not None:
-                    probe = probes_df.loc[probe_index]
-                    legend_labels[column_name] = f"{probe['arm_code']}-{probe['loc_code']}"
-                else:
-                    legend_labels[column_name] = column_name
-        else:
-            for probes in probes_df.itertuples():
-                if probes.arm_code.startswith('A'):
-                    legend_labels[f"(NR-{probes.nr_num})TH-CH0{probes.ch_num}"] = f"{probes.arm_code}-{probes.loc_code}"
-    else:
-        if len(signal_columns) <= 8:
-            for column_name in signal_columns:
-                legend_labels[column_name] = column_name
-        else:
-            legend_labels = None
-
-    if 1 or not args.no_mean:
-        for column_name in tqdm(signal_columns,desc=f"Rolling calculations"):
-            if f"Rolling Mean ({column_name})" not in working_data.columns:
-                working_data[f"Rolling Mean ({column_name})"] = working_data[column_name].rolling(
-                    window=rolling_window, center=True, min_periods=1
-                ).mean()
-            if f"Rolling STD ({column_name})" not in working_data.columns:
-                ch_residual = working_data[column_name] - working_data[f"Rolling Mean ({column_name})"]
-                working_data[f"Rolling STD ({column_name})"] = ch_residual.rolling(
-                    window=rolling_window, center=True, min_periods=1
-                ).std()
-            min_plotted = min(min_plotted, working_data[f"Rolling Mean ({column_name})"].min())
-            max_plotted = max(max_plotted, working_data[f"Rolling Mean ({column_name})"].max())
+    for column_name in tqdm(signal_columns,desc=f"Rolling calculations"):
+        if f"Rolling Mean ({column_name})" not in working_data.columns:
+            working_data[f"Rolling Mean ({column_name})"] = working_data[column_name].rolling(
+                window=rolling_window, center=True, min_periods=1
+            ).mean()
+        if f"Rolling STD ({column_name})" not in working_data.columns:
+            ch_residual = working_data[column_name] - working_data[f"Rolling Mean ({column_name})"]
+            working_data[f"Rolling STD ({column_name})"] = ch_residual.rolling(
+                window=rolling_window, center=True, min_periods=1
+            ).std()
 
     if verbose:
         print(f"Calculated rolling means and standard deviations for {title}")
 
-    fig, ax = plt.subplots(figsize=(11, 8.5))
-    plt.gcf().autofmt_xdate()
+    # Length of the running mean in time, for the second title line
+    window_minutes = rolling_window * np.median(np.diff(dates_x)) / np.timedelta64(1, "m")
+    window_text = f"{window_minutes / 60:.1f} hours" if window_minutes >= 120 else f"{window_minutes:.0f} minutes"
 
-    ax.set_title(
-        f"{title} (Mean +/- {sigma_multiplier:g} Sigma Noise)"
-        if 1 or not args.no_mean
-        else title
-    )
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%dth %H:%M:%S"))
-    ax.set_xlabel("Time")
+    fig, ax = plt.subplots(figsize=(11, 8.5), constrained_layout=True)
+    ax.set_title(f"{title}\nLines: running mean over {window_text}. Bands: ±{sigma_multiplier:g} standard deviations.")
+    format_time_axis(ax)
     ax.grid(True)
-    ax.set_ylabel("Temperature (°C)")
-    ax.set_ylim(max(getattr(args, "lower_temp_bound", -10), min_plotted), min(getattr(args, "upper_temp_bound", 20), max_plotted))
+    ax.set_ylabel(ylabel)
 
-    for column_name in tqdm(signal_columns, desc="Plotting temperature data"):
-        if 1 or not args.no_mean:
-            rolling_mean = working_data[f"Rolling Mean ({column_name})"]
-            rolling_std = working_data[f"Rolling STD ({column_name})"]
-            lower_bound = rolling_mean - sigma_multiplier * rolling_std
-            upper_bound = rolling_mean + sigma_multiplier * rolling_std
-            ax.fill_between(
-                dates_x,
-                lower_bound,
-                upper_bound,
-                color='skyblue',
-                alpha=0.5,
-                linewidth=0,
-            )
-            if legend_labels is not None:
-                if column_name in legend_labels.keys():
-                    ax.plot(dates_x, rolling_mean, linewidth=1, label=legend_labels[column_name])
-                else:
-                    ax.plot(dates_x, rolling_mean, linewidth=1)
-        else:
-            ax.plot(dates_x, working_data[column_name], label=column_name)
+    for column_name, label, color in zip(tqdm(signal_columns, desc="Plotting temperature data"), labels, colors):
+        rolling_mean = working_data[f"Rolling Mean ({column_name})"]
+        rolling_std = working_data[f"Rolling STD ({column_name})"]
+        ax.fill_between(dates_x, rolling_mean - sigma_multiplier * rolling_std, rolling_mean + sigma_multiplier * rolling_std,
+                        color=color, alpha=0.2, linewidth=0)
+        ax.plot(dates_x, rolling_mean, color=color, linewidth=1.5, label=label)
 
-    if len(signal_columns) > 0 and legend_labels is not None:
-        ax.legend(loc='best')
+    # y axis from the lowest band to the highest (not the fixed temperature bounds)
+    means = working_data[[f"Rolling Mean ({name})" for name in signal_columns]].to_numpy(dtype=float)
+    spreads = sigma_multiplier * working_data[[f"Rolling STD ({name})" for name in signal_columns]].to_numpy(dtype=float)
+    if np.isfinite(means - spreads).any():
+        low, high = np.nanmin(means - spreads), np.nanmax(means + spreads)
+        margin = 0.05 * (high - low) if high > low else 0.5
+        ax.set_ylim(low - margin, high + margin)
+
+    if len(signal_columns) > 0:  # legend right of the plot, highest probe on top; one more column per 16 probes
+        ax.legend(title="Probe (arm, height)", loc="upper left", bbox_to_anchor=(1.01, 1), ncol=1 + (len(signal_columns) - 1) // 16)
 
     if no_hist:
         fig2 = None
@@ -196,23 +166,23 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=No
         else:
             bins = np.linspace(-1, 1, 11)
 
-        for idx, column_name in tqdm(list(enumerate(signal_columns)), desc="Generating temperature histograms"):
+        for idx, (column_name, label) in tqdm(list(enumerate(zip(signal_columns, labels))), desc="Generating temperature histograms"):
             channel_ax = flat_axes[idx]
             channel_ax.grid(True)
             channel_ax.hist(working_data[column_name], bins=bins, color='steelblue', alpha=1)
-            channel_ax.set_title(column_name)
+            channel_ax.set_title(label)
             channel_ax.set_xlabel("Temperature (°C)")
             channel_ax.set_ylabel("Count")
 
         for axis in flat_axes[len(signal_columns):]:
             axis.set_visible(False)
 
-        fig2.suptitle("Temperature Histogram")
+        fig2.suptitle(f"{title}: histogram of each probe")
         fig2.tight_layout(rect=[0, 0, 1, 0.98])
 
     return fig, fig2
 
-def plot_by_height(args, dates_x, data=None, column_names=None, probes_df=None, vmin=-10.0, vmax=20.0, ax=None, fig=None, title="Temperature Measurement by Height", return_image=False):
+def plot_by_height(args, dates_x, data=None, column_names=None, probes_df=None, vmin=None, vmax=None, ax=None, fig=None, title="Temperature Measurement by Height", return_image=False):
     if data is None or column_names is None or probes_df is None:
         print("Error: Missing required data for plotting by height.")
         return None
@@ -248,11 +218,11 @@ def plot_by_height(args, dates_x, data=None, column_names=None, probes_df=None, 
             print("At least two distinct probe heights are required for interpolation.")
         return None
 
-    max_time_points = 5000
-    if len(values_by_height) > max_time_points:
-        samples_per_bin = int(np.ceil(len(values_by_height) / max_time_points))
-        time_bin_ids = np.arange(len(values_by_height)) // samples_per_bin
-        values_by_height = values_by_height.groupby(time_bin_ids, sort=True).mean()
+    # Average into 1000 equal time steps; steps with no data (a gap between files) stay blank
+    values_by_height.index = pd.DatetimeIndex(dates_x)
+    values_by_height = values_by_height.resample(pd.Timedelta(dates_x[-1] - dates_x[0]) / 1000).mean()
+    if vmin is None or vmax is None:  # colour scale from the data: 1st to 99th percentile
+        vmin, vmax = np.nanpercentile(values_by_height.to_numpy(dtype=float), [1, 99])
 
     y_uniform = np.linspace(height_values.min(), height_values.max(), num=1000)
     data_uniform = interp1d(
@@ -265,22 +235,55 @@ def plot_by_height(args, dates_x, data=None, column_names=None, probes_df=None, 
     add_colorbar = ax is None
     if add_colorbar:
         if fig is None:
-            fig, ax = plt.subplots(figsize=(11, 8.5))
+            fig, ax = plt.subplots(figsize=(11, 8.5), constrained_layout=True)
         else:
             ax = fig.add_subplot(111)
     else:
         fig = ax.figure
 
-    image = ax.imshow(data_uniform.T, aspect='auto', extent=[dates_x[0], dates_x[-1], y_uniform.min(), y_uniform.max()], origin='lower', cmap='viridis', vmin=vmin, vmax=vmax)
+    times = values_by_height.index
+    image = ax.imshow(data_uniform.T, aspect='auto', extent=[times[0].to_datetime64(), times[-1].to_datetime64(), y_uniform.min(), y_uniform.max()], origin='lower', cmap='viridis', vmin=vmin, vmax=vmax)
     ax.set_title(title)
-    ax.set_xlabel("Time")
-    ax.set_ylabel("Height (Z)")
+    format_time_axis(ax)
+    ax.set_ylabel(f"Height ({getattr(args, 'height_unit', 'in')})")
+    ax.set_yticks(height_values, minor=True)  # longer ticks on the left mark the probe heights
+    ax.yaxis.remove_overlapping_locs = False  # keep them where a labelled tick is at the same height
+    ax.tick_params(axis="y", which="minor", length=6, width=1.5)
 
     if add_colorbar:
-        fig.colorbar(image, label='Temperature (°C)', ax=ax)
+        fig.colorbar(image, label='Temperature (°C)', ax=ax, extend='both')
 
     if return_image:
         return fig, image
+    return fig
+
+def plot_bump_detail(args, data, dates_x, channels, probes_df, start, end, peak_time, title):
+    """One bump in detail: each probe's change since the start of the window, with a 10-minute running mean."""
+    in_window = (dates_x >= start) & (dates_x <= end)
+    window_data = data.loc[in_window, channels].reset_index(drop=True)
+    change = window_data - window_data.bfill().iloc[0]  # change since the start of the window
+    detail_args = SimpleNamespace(**vars(args))
+    detail_args.rolling_window = max(1, round(10 / (np.median(np.diff(dates_x)) / np.timedelta64(1, "m"))))  # 10 minutes
+    fig, _ = std_plot_full(detail_args, dates_x[in_window], channels, change, probes_df=probes_df, no_hist=True,
+                           title=title, ylabel="Change since the start of this period (°C)")
+    fig.axes[0].axvline(peak_time, color="black", linestyle="--", linewidth=1.5)  # highest outside temperature
+    return fig
+
+def plot_bump_sizes(table, title, height_unit="in"):
+    """Size and delay of one bump for every probe, against height above the bottom and distance from the center."""
+    fig, axes = plt.subplots(2, 2, figsize=(11, 8.5), sharex="row", constrained_layout=True)
+    for row, (distance, name) in enumerate([("height_from_bottom", "Height above the bottom"), ("distance_from_center", "Distance from the center")]):
+        for col, (measure, label) in enumerate([("bump_size_C", "Size of the bump (°C)"), ("delay_h", "Delay after the outside peak (hours)")]):
+            ax = axes[row, col]
+            for i, (arm, group) in enumerate(table.groupby("arm", sort=False)):
+                ax.plot(group[distance], group[measure], linestyle="none", marker="osD^vP*X"[i % 8], markersize=8, label=arm)
+            ax.set_xlabel(f"{name} ({height_unit})")
+            ax.set_ylabel(label)
+            ax.grid(True)
+            if table[distance].isna().all():
+                ax.text(0.5, 0.5, "Fill in the R column (distance from\nthe center) in probes.csv", transform=ax.transAxes, ha="center", va="center")
+    axes[0, 1].legend(*axes[0, 0].get_legend_handles_labels(), title="Arm", loc="upper left", bbox_to_anchor=(1.02, 1))  # right of the plots, so it hides no point
+    fig.suptitle(title)
     return fig
 
 def plot_channel_mean_differences(data_frame, dates_x, channel_names, title="Temperature Difference from Mean"):
