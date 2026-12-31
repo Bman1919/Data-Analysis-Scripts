@@ -74,12 +74,12 @@ def plot_outside_comparison(data_frame, probes_df, dates_x, channel_names, outsi
         fig.axes[0].axhline(0, color="black", linewidth=1)  # 0 = same temperature as the outside probe
     return fig, fig2
 
-def plot_full(args, dates_x, data=None, dataMatrix=None, column_names=None, no_hist=True, probes_df=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
+def plot_full(args, dates_x, data=None, dataMatrix=None, column_names=None, om=None, no_hist=True, probes_df=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
     if data is not None:
-        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, no_hist=no_hist, title=title, ylabel=ylabel)
+        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, om=om, no_hist=no_hist, title=title, ylabel=ylabel)
     if dataMatrix is not None:
         data = pd.DataFrame(data=dataMatrix, columns=column_names)
-        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, no_hist=no_hist, title=title, ylabel=ylabel)
+        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, om=om, no_hist=no_hist, title=title, ylabel=ylabel)
     return None, None
 
 def plotting_newton_cooling_fit(args, dates_x, data=None, column_names=None, no_hist=False, probes_df=None, title="Temperature Measurement"):
@@ -92,7 +92,7 @@ def plotting_newton_cooling_fit(args, dates_x, data=None, column_names=None, no_
     return std_plot_full(args, dates_x, column_names, data, no_hist=no_hist, probes_df=probes_df, title=title,
                          ylabel="Estimated surrounding temperature (°C)")
 
-def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
+def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=None, om=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
     # Lines sorted from the highest probe to the lowest, named "arm, height" from probes.csv
     signal_columns = sort_by_height(column_names, probes_df)
     labels = [get_probe_label(name, probes_df, getattr(args, "height_unit", "in")) for name in signal_columns]
@@ -135,6 +135,10 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=No
         ax.fill_between(dates_x, rolling_mean - sigma_multiplier * rolling_std, rolling_mean + sigma_multiplier * rolling_std,
                         color=color, alpha=0.2, linewidth=0)
         ax.plot(dates_x, rolling_mean, color=color, linewidth=1.5, label=label)
+
+    if om is not None:
+        om.get_hourly_temperature(args.lat, args.lon, dates_x[0], dates_x[-1])
+        ax.plot(om.hourly_df["date"], om.hourly_df["temperature_2m"], '*', color="black", label="OM", markersize=5, alpha=0.5)
 
     # y axis from the lowest band to the highest (not the fixed temperature bounds)
     means = working_data[[f"Rolling Mean ({name})" for name in signal_columns]].to_numpy(dtype=float)

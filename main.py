@@ -23,7 +23,6 @@ notifier = DesktopNotifierSync()
 
 # Global plot settings
 plt.rcParams["timezone"] = 'America/New_York'
-om.setup()  # Setup Open-Meteo API client
 
 # Setup parser
 parser = argparse.ArgumentParser(
@@ -46,6 +45,8 @@ parser.add_argument('--height_unit', type=str, default='in', help='Unit of the h
 parser.add_argument('--outside_probe', type=str, default='AO1', help='Outside (ambient) probe for --outside_comparison: arm_code + loc_code from probes.csv')
 parser.add_argument('--verbose', action='store_true', help='Enable verbose output for debugging and information purposes')
 parser.add_argument('--notifyme',action='store_true', help='Enable desktop notifications for analysis progress and completion')
+
+parser.add_argument('--om', action='store_true', help='Open-Meteo API data retrieval for the specified coordinates and date range')
 
 parser.add_argument('--lower_temp_bound', type=float, default=-10)
 parser.add_argument('--upper_temp_bound', type=float, default=20)
@@ -78,7 +79,10 @@ if args.verbose and args.sigma_multiplier: print(f"Sigma multiplier: {args.sigma
 if args.verbose and args.title: print(f"Plot title: {args.title}")
 if args.verbose and args.lower_temp_bound: print(f"Lower temperature bound: {args.lower_temp_bound}")
 if args.verbose and args.upper_temp_bound: print(f"Upper temperature bound: {args.upper_temp_bound}")
-if args.verbose: print(f"Coordinates for Analysis: {args.lat}, {args.lon}")
+if args.verbose and args.om: print(f"Open-Meteo API data retrieval enabled for coordinates: {args.lat}, {args.lon}")
+
+if args.om:
+    om.setup()  # Setup Open-Meteo API client
 
 # Interpret arguments
 if args.dates:
@@ -124,7 +128,7 @@ if args.verbose:
 
 # Plotting the data for plot_full if requested
 if(args.plot_full):
-    fig, fig2 = plot_full(args, data=data, column_names=column_names, probes_df=probes_df, dates_x=dates_x, title=args.title)
+    fig, fig2 = plot_full(args, data=data, column_names=column_names, probes_df=probes_df, dates_x=dates_x, om=(om if args.om else None), title=args.title)
     if fig is not None:
         fig.savefig(f"./plots/temperature_figure_{safe_filename}.png", dpi=500)
         # Succesfully saved fig1 at f"temperature_figure_{safe_filename}.png"
@@ -170,7 +174,7 @@ if args.plot_by_arm:
         channel_names = [f"(NR-{row.nr_num})TH-CH0{row.ch_num}" for row in probes_df[probes_df['arm_code'] == arm_code].itertuples()]
         name = get_arm_name(arm_code, probes_df)
         title = f"Temperature on arm {name}" if len(channel_names) > 1 else f"Temperature of the {name} probe"
-        fig, fig2 = plot_full(args, data=data, column_names=channel_names, probes_df=probes_df, dates_x=dates_x, title=title)
+        fig, fig2 = plot_full(args, data=data, column_names=channel_names, probes_df=probes_df, dates_x=dates_x, om=(om if args.om else None), title=title)
         if fig is not None:
             fig.savefig(f"./plots/temperature_figure_arm_{arm_code}_{safe_filename}.png", dpi=500)
             if args.verbose:
