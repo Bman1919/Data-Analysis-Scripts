@@ -1,5 +1,4 @@
 import csv
-from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -33,26 +32,24 @@ def read_keyence_dir(args, start_time=None, end_time=None):
     if not data_files:
         raise ValueError("No CSV files found in the database directory")
 
-    data_out, time_array_out, dates_x_out, signal_columns_out = pd.DataFrame(), pd.Series([], dtype=float), np.array([],dtype='datetime64[us]'), pd.Series([], dtype=str)
+    data_out, time_array_out, signal_columns_out = pd.DataFrame(), pd.Series([]), pd.Series([], dtype=str)
     for file in tqdm(data_files, desc="Reading data files"):
-        data, time_array, dates_x, _ = read_keyence_csv(args, file, start_time=start_time, end_time=end_time)
-        if data is None or time_array is None or dates_x is None:
+        data, time_array, _ = read_keyence_csv(args, file, start_time=start_time, end_time=end_time)
+        if data is None or time_array is None:
             # if args.verbose:
             #     print(f"Skipping file '{file}' as it contains no data in the specified date range")
             continue  # Skip files with no data in the specified date range
         data_out = pd.concat([data_out, data], ignore_index=True)
         time_array_out = pd.concat([time_array_out, time_array], ignore_index=True)
-        dates_x_out = np.append(dates_x_out, dates_x)
 
     sorted_idx = time_array_out.argsort()
 
     time_array_out = time_array_out[sorted_idx]
     data_out = data_out.iloc[sorted_idx]
-    dates_x_out = dates_x_out[sorted_idx]
 
     signal_columns_out = data_out.columns[2:]  # Assuming the first two columns are Date and Time
 
-    return data_out, np.array(time_array_out), np.array(dates_x_out), signal_columns_out
+    return data_out, np.array(time_array_out), signal_columns_out
 
 def read_keyence_csv(args, filename, start_time=None, end_time=None):
     skip_rows = None
@@ -71,7 +68,7 @@ def read_keyence_csv(args, filename, start_time=None, end_time=None):
         for i, line in enumerate(handle):
             if line.startswith("Time of Starting Acq.,"):
                 start_acquisition_time = line.split(",")[1].strip()
-                start_acquisition_time = np.datetime64(datetime.strptime(start_acquisition_time, "%m/%d/%Y %H:%M:%S"), "us")
+                start_acquisition_time = pd.to_datetime(start_acquisition_time, utc=True, format="%m/%d/%Y %H:%M:%S")
             elif line.startswith("Sampling Rate,"):
                 # Second element contains the sampling rate with a unit attached (e.g., "100ms"), and it can be any arbitrary metric unit. We will extract the numeric part and convert it to microseconds.
                 sample_rate_str = line.split(",")[1].strip()
@@ -91,12 +88,14 @@ def read_keyence_csv(args, filename, start_time=None, end_time=None):
                 skip_rows = i + 1
             elif skip_rows is not None:
                 line = line.split(",")[0].strip()
-                start_acquisition_time = np.datetime64(datetime.strptime(line.split(",")[0].strip(), "%m/%d/%Y %H:%M:%S"), "us")
+                start_acquisition_time = pd.to_datetime(line.split(",")[0].strip(), utc=True, format="%m/%d/%Y %H:%M:%S")
                 break  # Stop reading after the data section
 
-    end_acquisition_time = start_acquisition_time + np.timedelta64(int(sample_count * sample_rate), "us") if start_acquisition_time is not None else None
-    start_index = (start_time.astype("datetime64[us]") - start_acquisition_time.astype("datetime64[us]")).astype(int) // sample_rate if start_acquisition_time is not None and start_time is not None else 0
-    end_index = (end_time.astype("datetime64[us]") - start_acquisition_time.astype("datetime64[us]")).astype(int) // sample_rate if end_time is not None else start_index + int(sample_count)
+    sample_period = pd.Timedelta(microseconds=1 / (sample_rate * 1e-6)) if sample_rate is not None else None 
+
+    # end_acquisition_time = start_acquisition_time + pd.to_timedelta(sample_count * sample_rate, unit='us') if start_acquisition_time is not None else None
+    start_index = (start_time - start_acquisition_time) // sample_period if start_acquisition_time is not None and start_time is not None else 0
+    end_index = (end_time - start_acquisition_time) // sample_period if end_time is not None else start_index + int(sample_count)
 
     # if args.verbose:
     #     print(f"Reading Keyence CSV file: {filename}")
@@ -111,7 +110,7 @@ def read_keyence_csv(args, filename, start_time=None, end_time=None):
     #     print(f"End time: {end_time}")
 
     if ((start_index > sample_count) and (end_index > sample_count)) or (start_index < 0 and end_index < 0):
-        return None, None, None, None  # No data in the specified range
+        return None, None, None  # No data in the specified range
 
     start_index = max(0, start_index)
     end_index = min(sample_count, end_index)
@@ -129,11 +128,9 @@ def read_keyence_csv(args, filename, start_time=None, end_time=None):
     )
     data.columns = data.columns.str.strip()
 
-    date_format = "%m/%d/%Y %H:%M:%S"
-    time_array = data["Time (µs)"] + data["Date"].apply(
-        lambda value: datetime.strptime(value, date_format).timestamp() * 1e6
-    )
-    dates_x = np.array(time_array).astype("datetime64[us]")
+    date_format = "%m/%d/%Y %H:%M:%S" 
+    time_array = (pd.to_timedelta(data["Time (µs)"], unit='us') + 
+                 pd.to_datetime(data["Date"], format=date_format, utc=True))
     signal_columns = data.columns[2:]
 
     bad_values = [1372.0,-32768.0]
@@ -143,4 +140,4 @@ def read_keyence_csv(args, filename, start_time=None, end_time=None):
     for column_name in signal_columns:
         data[column_name] = pd.to_numeric(data[column_name], errors="coerce")
         data[column_name] = data[column_name].apply(lambda x: np.nan if x in bad_values or x < min_possible or x > max_possible else x)
-    return data, time_array, dates_x, signal_columns
+    return data, time_array, signal_columns

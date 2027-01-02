@@ -22,12 +22,12 @@ def format_time_axis(ax):
     # ax.set_xlabel(f"Date and time ({plt.rcParams['timezone']})")
     ax.set_xlabel("Date and time")
 
-def plot_outside_comparison(data_frame, probes_df, dates_x, channel_names, outside_probe_name="AO", outside_probe_loc="1", title="Temperature Difference from Outside Probe", args=None):
+def plot_outside_comparison(data_frame, probes_df, time_array, channel_names, outside_probe_name="AO", outside_probe_loc="1", title="Temperature Difference from Outside Probe", args=None):
     outside_probe_index = get_probe_index_by_name(outside_probe_name, outside_probe_loc, probes_df)
     if outside_probe_index is None:
         print(f"Warning: Outside probe '{outside_probe_name}{outside_probe_loc}' not found in the data. Skipping outside comparison plot.")
         return None, None
-    if data_frame.empty or dates_x is None or len(dates_x) == 0:
+    if data_frame.empty or time_array is None or len(time_array) == 0:
         return None, None
 
     outside_probe = probes_df.loc[outside_probe_index]
@@ -55,12 +55,12 @@ def plot_outside_comparison(data_frame, probes_df, dates_x, channel_names, outsi
             bin_values.append(
                 data_frame.iloc[start:stop, column_indices].mean(axis=0).to_numpy()
             )
-            bin_dates.append(dates_x[(start + stop - 1) // 2])
+            bin_dates.append(time_array[(start + stop - 1) // 2])
         comparison_data = pd.DataFrame(bin_values, columns=value_columns)
         plot_dates = np.asarray(bin_dates)
     else:
         comparison_data = data_frame.loc[:, value_columns]
-        plot_dates = dates_x
+        plot_dates = time_array
 
     diff_frame = comparison_data[column_names].sub(
         comparison_data[outside_probe_column], axis=0
@@ -74,25 +74,25 @@ def plot_outside_comparison(data_frame, probes_df, dates_x, channel_names, outsi
         fig.axes[0].axhline(0, color="black", linewidth=1)  # 0 = same temperature as the outside probe
     return fig, fig2
 
-def plot_full(args, dates_x, data=None, dataMatrix=None, column_names=None, om=None, no_hist=True, probes_df=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
+def plot_full(args, time_array, data=None, dataMatrix=None, column_names=None, om=None, no_hist=True, probes_df=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
     if data is not None:
-        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, om=om, no_hist=no_hist, title=title, ylabel=ylabel)
+        return std_plot_full(args, time_array, column_names, data, probes_df=probes_df, om=om, no_hist=no_hist, title=title, ylabel=ylabel)
     if dataMatrix is not None:
         data = pd.DataFrame(data=dataMatrix, columns=column_names)
-        return std_plot_full(args, dates_x, column_names, data, probes_df=probes_df, om=om, no_hist=no_hist, title=title, ylabel=ylabel)
+        return std_plot_full(args, time_array, column_names, data, probes_df=probes_df, om=om, no_hist=no_hist, title=title, ylabel=ylabel)
     return None, None
 
-def plotting_newton_cooling_fit(args, dates_x, data=None, column_names=None, no_hist=False, probes_df=None, title="Temperature Measurement"):
+def plotting_newton_cooling_fit(args, time_array, data=None, column_names=None, no_hist=False, probes_df=None, title="Temperature Measurement"):
     # Only the raw readings, so running means left by an earlier plot are not reused
     data = data[list(column_names)].copy()
     for column_name in tqdm(column_names, desc="Fitting Newton cooling model"):
         T_env_fit = fit_newton_cooling(data[column_name].to_numpy(), temp_lower_bound=args.lower_temp_bound, temp_upper_bound=args.upper_temp_bound)
         data[column_name] = T_env_fit
 
-    return std_plot_full(args, dates_x, column_names, data, no_hist=no_hist, probes_df=probes_df, title=title,
+    return std_plot_full(args, time_array, column_names, data, no_hist=no_hist, probes_df=probes_df, title=title,
                          ylabel="Estimated surrounding temperature (°C)")
 
-def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=None, om=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
+def std_plot_full(args, time_array, column_names, data, no_hist=False, probes_df=None, om=None, title="Temperature Measurement", ylabel="Temperature (°C)"):
     # Lines sorted from the highest probe to the lowest, named "arm, height" from probes.csv
     signal_columns = sort_by_height(column_names, probes_df)
     labels = [get_probe_label(name, probes_df, getattr(args, "height_unit", "in")) for name in signal_columns]
@@ -119,7 +119,7 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=No
 
     # Length of the running mean in time, for the second title line
     us_to_min = np.timedelta64(1, "m") / np.timedelta64(1, "us")
-    window_minutes = rolling_window * np.median(np.nonzero(np.diff(dates_x))) / us_to_min
+    window_minutes = rolling_window * np.median(np.nonzero(np.diff(time_array))) / us_to_min
     window_text = f"{window_minutes / 60:.1f} hours" if window_minutes >= 120 else f"{window_minutes:.1f} minutes"
 
 
@@ -132,12 +132,12 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=No
     for column_name, label, color in zip(tqdm(signal_columns, desc="Plotting temperature data"), labels, colors):
         rolling_mean = working_data[f"Rolling Mean ({column_name})"]
         rolling_std = working_data[f"Rolling STD ({column_name})"]
-        ax.fill_between(dates_x, rolling_mean - sigma_multiplier * rolling_std, rolling_mean + sigma_multiplier * rolling_std,
+        ax.fill_between(time_array, rolling_mean - sigma_multiplier * rolling_std, rolling_mean + sigma_multiplier * rolling_std,
                         color=color, alpha=0.2, linewidth=0)
-        ax.plot(dates_x, rolling_mean, color=color, linewidth=1.5, label=label)
+        ax.plot(time_array, rolling_mean, color=color, linewidth=1.5, label=label)
 
     if om is not None:
-        om.get_hourly_temperature(args.lat, args.lon, dates_x[0], dates_x[-1])
+        om.get_hourly_temperature(args.lat, args.lon, time_array[0], time_array[-1])
         ax.plot(om.hourly_df["date"], om.hourly_df["temperature_2m"], '*', color="black", label="OM", markersize=5, alpha=0.5)
 
     # y axis from the lowest band to the highest (not the fixed temperature bounds)
@@ -188,12 +188,12 @@ def std_plot_full(args, dates_x, column_names, data, no_hist=False, probes_df=No
 
     return fig, fig2
 
-def plot_by_height(args, dates_x, data=None, column_names=None, probes_df=None, vmin=None, vmax=None, ax=None, fig=None, title="Temperature Measurement by Height", return_image=False):
+def plot_by_height(args, time_array, data=None, column_names=None, probes_df=None, vmin=None, vmax=None, ax=None, fig=None, title="Temperature Measurement by Height", return_image=False):
     if data is None or column_names is None or probes_df is None:
         print("Error: Missing required data for plotting by height.")
         return None
     
-    if data.empty or dates_x is None or len(dates_x) == 0:
+    if data.empty or time_array is None or len(time_array) == 0:
         if args.verbose:
             print("No data available for plotting by height.")
         return None
@@ -225,8 +225,8 @@ def plot_by_height(args, dates_x, data=None, column_names=None, probes_df=None, 
         return None
 
     # Average into 1000 equal time steps; steps with no data (a gap between files) stay blank
-    values_by_height.index = pd.DatetimeIndex(dates_x)
-    values_by_height = values_by_height.resample(pd.Timedelta(dates_x[-1] - dates_x[0]) / 1000).mean()
+    values_by_height.index = pd.DatetimeIndex(time_array)
+    values_by_height = values_by_height.resample(pd.Timedelta(time_array[-1] - time_array[0]) / 1000).mean()
     if vmin is None or vmax is None:  # colour scale from the data: 1st to 99th percentile
         vmin, vmax = np.nanpercentile(values_by_height.to_numpy(dtype=float), [1, 99])
 
@@ -263,14 +263,14 @@ def plot_by_height(args, dates_x, data=None, column_names=None, probes_df=None, 
         return fig, image
     return fig
 
-def plot_bump_detail(args, data, dates_x, channels, probes_df, start, end, peak_time, title):
+def plot_bump_detail(args, data, time_array, channels, probes_df, start, end, peak_time, title):
     """One bump in detail: each probe's change since the start of the window, with a 10-minute running mean."""
-    in_window = (dates_x >= start) & (dates_x <= end)
+    in_window = (time_array >= start) & (time_array <= end)
     window_data = data.loc[in_window, channels].reset_index(drop=True)
     change = window_data - window_data.bfill().iloc[0]  # change since the start of the window
     detail_args = SimpleNamespace(**vars(args))
-    detail_args.rolling_window = max(1, round(10 / (np.median(np.diff(dates_x)) / np.timedelta64(1, "m"))))  # 10 minutes
-    fig, _ = std_plot_full(detail_args, dates_x[in_window], channels, change, probes_df=probes_df, no_hist=True,
+    detail_args.rolling_window = max(1, round(10 / (np.median(np.diff(time_array)) / np.timedelta64(1, "m"))))  # 10 minutes
+    fig, _ = std_plot_full(detail_args, time_array[in_window], channels, change, probes_df=probes_df, no_hist=True,
                            title=title, ylabel="Change since the start of this period (°C)")
     fig.axes[0].axvline(peak_time, color="black", linestyle="--", linewidth=1.5)  # highest outside temperature
     return fig
@@ -292,7 +292,7 @@ def plot_bump_sizes(table, title, height_unit="in"):
     fig.suptitle(title)
     return fig
 
-def plot_channel_mean_differences(data_frame, dates_x, channel_names, title="Temperature Difference from Mean"):
+def plot_channel_mean_differences(data_frame, time_array, channel_names, title="Temperature Difference from Mean"):
     diff_frame, _ = compute_channel_mean_differences(data_frame, channel_names)
     if diff_frame.empty:
         return None, None
@@ -305,7 +305,7 @@ def plot_channel_mean_differences(data_frame, dates_x, channel_names, title="Tem
     ax.set_xlabel("Time")
 
     for column_name in diff_frame.columns:
-        ax.plot(dates_x, diff_frame[column_name], label=column_name)
+        ax.plot(time_array, diff_frame[column_name], label=column_name)
 
     if len(diff_frame.columns) <= 8:
         ax.legend(loc='upper right', fontsize='x-small')

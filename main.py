@@ -24,6 +24,9 @@ notifier = DesktopNotifierSync()
 # Global plot settings
 plt.rcParams["timezone"] = 'America/New_York'
 
+# Sensor Timezone
+tz = "America/New_York"  # Eastern Time (ET) for the sensor data
+
 # Setup parser
 parser = argparse.ArgumentParser(
     prog='Probe Data Analysis',
@@ -34,7 +37,7 @@ parser = argparse.ArgumentParser(
 # Parser arguments
 parser.add_argument('--database', type=str, default='./Data', help='Input Keyence CSV file database')
 parser.add_argument('--probes', type=str, default='./probes.csv', help='Input probes CSV file')
-parser.add_argument('--dates', type=str, default=None, help='Date range for analysis in the format YYYY-MM-DD:YYYY-MM-DD')
+parser.add_argument('--dates', type=str, default=None, help='Date range for analysis in the format YYYY-MM-DD:YYYY-MM-DD') # Assumes ET
 parser.add_argument('--last_week', action='store_true', help='Analyze data from the last week')
 parser.add_argument('--last_day', action='store_true', help='Analyze data from the last day')
 
@@ -86,30 +89,30 @@ if args.om:
 
 # Interpret arguments
 if args.dates:
-    start_time = np.asanyarray(args.dates.split(':')[0], dtype='datetime64[us]') if args.dates else None
-    end_time = np.asanyarray(args.dates.split(':')[1], dtype='datetime64[us]') if args.dates else None
+    start_time = pd.to_datetime(args.dates.split(':')[0]).tz_localize(tz) if args.dates else None
+    end_time = pd.to_datetime(args.dates.split(':')[1]).tz_localize(tz) if args.dates else None
 elif args.last_week:
-    end_time = np.datetime64('now')
-    start_time = end_time - np.timedelta64(7, 'D')
+    end_time = pd.Timestamp.now(tz=tz).to_datetime()
+    start_time = end_time - pd.to_timedelta(7, 'D')
 elif args.last_day:
-    end_time = np.datetime64('now')
-    start_time = end_time - np.timedelta64(1, 'D')
+    end_time = pd.Timestamp.now(tz=tz).to_datetime()
+    start_time = end_time - pd.to_timedelta(1, 'D')
 else:
     start_time = None
     end_time = None
 
 if args.verbose and start_time is not None and end_time is not None:
-    print(f"Grabbing date range for analysis: {start_time} to {end_time}")
+    print(f"Grabbing date range for analysis (ET): {start_time.tz_convert(tz).strftime('%Y-%m-%d %H:%M:%S')} to {end_time.tz_convert(tz).strftime('%Y-%m-%d %H:%M:%S')}")
 
 # Refers to the main function in data_io.py to read the Keyence CSV file
-data, time_array, dates_x, column_names = read_keyence(args, start_time=start_time, end_time=end_time)
+data, time_array, column_names = read_keyence(args, start_time=start_time, end_time=end_time)
 
-if args.verbose and len(dates_x) > 0:
-    print(f"Data read successfully. Date range: {dates_x[0]} to {dates_x[-1]}")
+if args.verbose and len(time_array) > 0:
+    print(f"Data read successfully. Date range (ET): {time_array[0].tz_convert(tz).strftime('%Y-%m-%d %H:%M:%S')} to {time_array[-1].tz_convert(tz).strftime('%Y-%m-%d %H:%M:%S')}")
 
-start_date = dates_x[0] if len(dates_x) > 0 else None
-end_date = dates_x[-1] if len(dates_x) > 0 else None
-safe_filename = f"{np.datetime_as_string(start_date,unit='D').replace('-', '')}_{np.datetime_as_string(end_date,unit='D').replace('-', '')}" if start_date and end_date else "unknown_dates"
+start_date = time_array[0] if len(time_array) > 0 else None
+end_date = time_array[-1] if len(time_array) > 0 else None
+safe_filename = f"{start_date.strftime('%Y%m%d')}_{end_date.strftime('%Y%m%d')}" if start_date and end_date else "unknown_dates"
 
 # Read the probes CSV file
 probes_df = read_probes_csv(args.probes)
@@ -128,7 +131,7 @@ if args.verbose:
 
 # Plotting the data for plot_full if requested
 if(args.plot_full):
-    fig, fig2 = plot_full(args, data=data, column_names=column_names, probes_df=probes_df, dates_x=dates_x, om=(om if args.om else None), title=args.title)
+    fig, fig2 = plot_full(args, data=data, column_names=column_names, probes_df=probes_df, time_array=time_array, om=(om if args.om else None), title=args.title)
     if fig is not None:
         fig.savefig(f"./plots/temperature_figure_{safe_filename}.png", dpi=500)
         # Succesfully saved fig1 at f"temperature_figure_{safe_filename}.png"
@@ -140,7 +143,7 @@ if(args.plot_full):
             print(f"Saved full data histogram as 'temperature_histogram_{safe_filename}.png'")
 
 if args.newton_cooling_fit:
-    fig, fig2 = plotting_newton_cooling_fit(args, dates_x=dates_x, data=data, column_names=column_names, probes_df=probes_df, title="Surrounding temperature estimated with Newton's law of cooling")
+    fig, fig2 = plotting_newton_cooling_fit(args, time_array=time_array, data=data, column_names=column_names, probes_df=probes_df, title="Surrounding temperature estimated with Newton's law of cooling")
     if fig is not None:
         fig.savefig(f"./plots/newton_cooling_fit_figure_{safe_filename}.png", dpi=500)
         if args.verbose:
@@ -151,7 +154,7 @@ if args.newton_cooling_fit:
             print(f"Saved Newton cooling fit histogram as 'newton_cooling_fit_histogram_{safe_filename}.png'")
 
 if args.outside_comparison:
-    fig, fig2 = plot_outside_comparison(data_frame=data, probes_df=probes_df, dates_x=dates_x, channel_names=column_names, outside_probe_name=args.outside_probe, outside_probe_loc="", title="Each probe compared with the outside probe", args=args)
+    fig, fig2 = plot_outside_comparison(data_frame=data, probes_df=probes_df, time_array=time_array, channel_names=column_names, outside_probe_name=args.outside_probe, outside_probe_loc="", title="Each probe compared with the outside probe", args=args)
     if fig is not None:
         fig.savefig(f"./plots/outside_comparison_figure_{safe_filename}.png", dpi=500)
         if args.verbose:
@@ -163,7 +166,7 @@ if args.outside_comparison:
 
 if args.plot_by_height:
     # Create a heatmap plot with the x-axis as time and the y-axis as height
-    fig = plot_by_height(args, data=data, dates_x=dates_x, column_names=arm_channels, probes_df=arm_probes, title="Temperature at each height, all arms together")
+    fig = plot_by_height(args, data=data, time_array=time_array, column_names=arm_channels, probes_df=arm_probes, title="Temperature at each height, all arms together")
     if fig is not None:
         fig.savefig(f"./plots/temperature_by_height_{safe_filename}.png", dpi=500)
         if args.verbose:
@@ -174,7 +177,7 @@ if args.plot_by_arm:
         channel_names = [f"(NR-{row.nr_num})TH-CH0{row.ch_num}" for row in probes_df[probes_df['arm_code'] == arm_code].itertuples()]
         name = get_arm_name(arm_code, probes_df)
         title = f"Temperature on arm {name}" if len(channel_names) > 1 else f"Temperature of the {name} probe"
-        fig, fig2 = plot_full(args, data=data, column_names=channel_names, probes_df=probes_df, dates_x=dates_x, om=(om if args.om else None), title=title)
+        fig, fig2 = plot_full(args, data=data, column_names=channel_names, probes_df=probes_df, time_array=time_array, om=(om if args.om else None), title=title)
         if fig is not None:
             fig.savefig(f"./plots/temperature_figure_arm_{arm_code}_{safe_filename}.png", dpi=500)
             if args.verbose:
@@ -190,8 +193,8 @@ if args.plot_by_height_by_arm:
         vmin, vmax = np.nanpercentile(data[arm_channels].to_numpy(dtype=float), [1, 99])
         fig, axes = plt.subplots((len(arms) + 2) // 2, 2, figsize=(11, 10), sharex=True, constrained_layout=True, squeeze=False)
         for ax, arm_code in zip(axes.flat, arms):
-            plot_by_height(args, ax=ax, data=data, vmin=vmin, vmax=vmax, dates_x=dates_x, column_names=get_channel_names_by_arm_code(arm_code, probes_df), probes_df=probes_df[probes_df['arm_code'] == arm_code], title=f"Arm {get_arm_name(arm_code, probes_df)}")
-        result = plot_by_height(args, ax=axes.flat[len(arms)], data=data, vmin=vmin, vmax=vmax, dates_x=dates_x, column_names=arm_channels, probes_df=arm_probes, title="All arms together", return_image=True)
+            plot_by_height(args, ax=ax, data=data, vmin=vmin, vmax=vmax, time_array=time_array, column_names=get_channel_names_by_arm_code(arm_code, probes_df), probes_df=probes_df[probes_df['arm_code'] == arm_code], title=f"Arm {get_arm_name(arm_code, probes_df)}")
+        result = plot_by_height(args, ax=axes.flat[len(arms)], data=data, vmin=vmin, vmax=vmax, time_array=time_array, column_names=arm_channels, probes_df=arm_probes, title="All arms together", return_image=True)
         for ax in axes.flat[len(arms) + 1:]:
             ax.set_visible(False)
         for ax in axes[:-1].flat:
@@ -206,7 +209,7 @@ if args.plot_by_height_by_arm:
     else:
         for arm_code in arms:
             channel_names = get_channel_names_by_arm_code(arm_code, probes_df)
-            fig = plot_by_height(args, data=data, dates_x=dates_x, column_names=channel_names, probes_df=probes_df[probes_df['arm_code'] == arm_code], title=f"Temperature at each height, arm {get_arm_name(arm_code, probes_df)}")
+            fig = plot_by_height(args, data=data, time_array=time_array, column_names=channel_names, probes_df=probes_df[probes_df['arm_code'] == arm_code], title=f"Temperature at each height, arm {get_arm_name(arm_code, probes_df)}")
             if fig is None:
                 if args.verbose:
                     print(f"Failed to create temperature by height plot for arm {arm_code}")
@@ -223,15 +226,15 @@ if args.bumps:
         outside = probes_df.loc[outside_index]
         outside_channel = f"(NR-{outside['nr_num']})TH-CH0{outside['ch_num']}"
         probe_channels = [name for name in arm_channels if name != outside_channel]  # the tank probes: arms with at least two probes
-        peaks = find_bumps(data[outside_channel].to_numpy(), dates_x, min_rise=args.bump_min)
+        peaks = find_bumps(data[outside_channel].to_numpy(), time_array, min_rise=args.bump_min)
         print(f"Found {len(peaks)} bumps of the outside temperature (at least {args.bump_min:g} °C)")
         tables = []
         for number, peak in enumerate(peaks, start=1):
             start, end = peak - np.timedelta64(6, "h"), peak + np.timedelta64(18, "h")  # 6 hours before to 18 hours after the outside peak
             peak_time = pd.Timestamp(peak).tz_localize("UTC").tz_convert(plt.rcParams["timezone"])  # as shown on the plots
-            table = measure_bump(data, dates_x, probe_channels, probes_df, start, end, peak)
+            table = measure_bump(data, time_array, probe_channels, probes_df, start, end, peak)
             name = f"bump_{number}_{peak_time:%Y%m%d_%H%M}"
-            fig = plot_bump_detail(args, data, dates_x, probe_channels, probes_df, start, end, peak,
+            fig = plot_bump_detail(args, data, time_array, probe_channels, probes_df, start, end, peak,
                                    title=f"Bump {number}: outside temperature highest on {peak_time:%b %d at %H:%M} (dashed line)")
             fig.savefig(f"./plots/{name}_detail.png", dpi=500)
             fig = plot_bump_sizes(table, title=f"Bump {number} ({peak_time:%b %d %H:%M}): how much and how late each probe followed the outside air", height_unit=args.height_unit)
